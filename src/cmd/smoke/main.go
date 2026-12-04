@@ -51,7 +51,7 @@ func main() {
 	check("healthz", c.health())
 	check("initialize(Mcp-Session-Id)", c.initialize())
 	check("notifications/initialized", c.initialized())
-	check("tools/list=6", c.toolsList())
+	check("tools/list=8", c.toolsList())
 
 	rules, err := c.call("memory_get_rules", map[string]any{})
 	check("memory_get_rules", err)
@@ -232,7 +232,7 @@ func (c *client) toolsList() error {
 	}
 	result, _ := res["result"].(map[string]any)
 	tools, _ := result["tools"].([]any)
-	if len(tools) != 6 {
+	if len(tools) != 8 {
 		return fmt.Errorf("工具数=%d", len(tools))
 	}
 	for _, raw := range tools {

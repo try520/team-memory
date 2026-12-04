@@ -28,7 +28,7 @@ curl -s http://127.0.0.1:8080/healthz   # {"ok":true,"projects":0,...}
 ```bash
 docker build --build-arg GO_IMAGE=registry.example.com/library/golang:1.23-alpine \
              --build-arg RUNTIME_IMAGE=registry.example.com/library/alpine:3.20 \
-             -t team-memory:0.1.8 .
+             -t team-memory:0.1.9 .
 ```
 
 一个数据目录只允许一个实例：启动会在数据目录写 `.pid`，检测到存活进程直接退出。
@@ -96,7 +96,7 @@ Trae（`.trae/mcp.json`）、Claude Code（`.mcp.json`）、Qoder（`.mcp.json`�
 这是客户端配置，不是服务端能力。服务端只负责：门控（未读规则不能写）、索引维护、提醒字段。
 完整版（含任务结束强制检查清单、固定收尾格式、错误处理、验收方法）：[client-rule-prompt.md](../docs/design/client-rule-prompt.md)。
 
-## 七个工具
+## 八个工具
 
 | 工具 | 用途 |
 |---|---|
@@ -133,6 +133,42 @@ frontmatter 必须有 `name` 与 `description`。项目技能在 `projects/<slug
 
 全局技能对所有项目只读（不能用 `memory_write` 写 `@global/` 路径）；要改全局技能，先在项目里改技能再重新提审。
 `submit` → `approve` 为两阶段；服务不内置鉴权与大模型，审批由调用方通过工具完成。
+
+## 旧版本对齐（升级）
+
+按旧版本初始化的项目目录缺少 `docs/`、方案索引与若干规则条款。升级不需要重装或手工迁移数据：
+把原有 `./data` 挂给新镜像（0.1.9）启动，由 `memory_upgrade` 幂等对齐。
+
+**老客户端如何知道要升级**：升级提示来自服务端代码常量，每次 `get_rules` 都会返回
+`upgrade: {needed, version, items[], hint }`，与磁盘上的旧 `RULE.md` / 旧客户端提示词无关。
+因此规则文件过期的老项目，只要照常调一次 `get_rules` 就能发现升级能力。
+
+**触发方式**：用户说「升级团队记忆 / 升级记忆 / 对齐规则 / 对齐目录」，或 `get_rules` 返回
+`upgrade.needed=true` 时，调用 `memory_upgrade`。
+
+```text
+memory_upgrade(action=check)    → 只读，列出差异清单
+memory_upgrade(action=dry_run)  → 预演，不写盘
+memory_upgrade(action=apply)    → 真正执行（先快照、幂等、可重复）
+```
+
+**对齐项**（逐项检测，见 [upgrade.go](internal/kb/upgrade.go)）：
+
+| id | 补齐内容 |
+|---|---|
+| `service_rules` | 服务级规则刷新到最新版（含 `doc_manage` / `memory_upgrade` 条款） |
+| `rule_doc_index_section` | 项目 RULE.md 补「方案与计划索引」小节 |
+| `rule_usage` | RULE.md「使用规则」补 `docs/` 知识库与升级说明 |
+| `tasks_header` | TASKS.md 升级为六列表头（推进者（自报）/ 更新时间） |
+| `docs_dir` | 创建 `docs/` 方案与计划目录 |
+| `doc_index_backfill` | 把 `docs/` 下未登记的文档补进方案索引 |
+
+**安全约束**：必须带 `get_rules` 返回的 `session`（否则 428 `READ_RULES_FIRST`）；
+被改写的文件先写入 `.history` 快照（每文件保留最近 50 份）；不删除任何用户数据，旧 TASKS 行原样保留。
+升级改写了 `RULE.md`，原 session 的 hash 随之失效，按提示重新 `get_rules` 即可继续写入。
+
+**操作顺序**：`get_rules` 确认 `upgrade.needed=true` → `check` → `dry_run` → `apply` → 再 `get_rules`
+复查 `upgrade.needed=false`。
 
 ## 协议行为
 
@@ -171,5 +207,5 @@ go test ./... -count=1
 go run ./cmd/smoke -url http://127.0.0.1:8080 -project demo -n 100
 ```
 
-冒烟按真实客户端顺序走：initialize（校验 `Mcp-Session-Id`）→ notifications/initialized → tools/list=6 →
+冒烟按真实客户端顺序走：initialize（校验 `Mcp-Session-Id`）→ notifications/initialized → tools/list=8 →
 get_rules → 缺索引新建 10/10 被拒 → 写主题并读回 → 100 并发 append 无丢失无重复 → reindex 幂等。

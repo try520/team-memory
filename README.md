@@ -52,7 +52,7 @@
 ```yaml
 services:
   memory:
-    image: registry.cn-hangzhou.aliyuncs.com/mybase-tools/develop-memory:0.1.8
+    image: registry.cn-hangzhou.aliyuncs.com/mybase-tools/develop-memory:0.1.9
     container_name: team-memory
     restart: unless-stopped
     ports:
