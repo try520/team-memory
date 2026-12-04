@@ -55,7 +55,7 @@ docker build --build-arg GO_IMAGE=registry.example.com/library/golang:1.23-alpin
 - `rule_md` 只在 `replace` 或当前索引为空时写入，避免覆盖后来人工补的索引。
 - 省略 `index` 时按 reindex 口径给未登记主题补 `<!-- auto -->` 行；场景取自首段，建议后续改准确。
 - `dry_run=true` 只校验与试算（连 `created`/`index_added` 都会预估），不落盘。
-- 单次上限 64MB；路径白名单与 `memory_write` 相同（`RULE.md`、`TASKS.md`、`topics/**.md`、`journal/**.md`）。
+- 单次上限 64MB；路径白名单与 `memory_write` 相同（`RULE.md`、`TASKS.md`、`topics/**.md`、`docs/**.md`、`journal/**.md`）。
 
 目录同步用现成 CLI：它遍历目录、映射为 `topics/<相对路径>`，并把旧索引里指向这些文件的链接自动改写到 `topics/`：
 
@@ -96,13 +96,15 @@ Trae（`.trae/mcp.json`）、Claude Code（`.mcp.json`）、Qoder（`.mcp.json`�
 这是客户端配置，不是服务端能力。服务端只负责：门控（未读规则不能写）、索引维护、提醒字段。
 完整版（含任务结束强制检查清单、固定收尾格式、错误处理、验收方法）：[client-rule-prompt.md](../docs/design/client-rule-prompt.md)。
 
-## 六个工具
+## 七个工具
 
 | 工具 | 用途 |
 |---|---|
-| `memory_get_rules` | 读服务级规则 + 项目索引（RULE.md 全文），返回 `session`、`user_name`/`user_name_source`（param/header/session）、`tasks`（TASKS.md 当前六列表，用它判断文件占用）、`warnings`、文件清单、当月/上月 journal 索引、`global_skills` 全局技能清单；可选 `userName` 仅用于临时改名 |
+| `memory_get_rules` | 读服务级规则 + 项目索引（RULE.md 全文），返回 `session`、`user_name`/`user_name_source`（param/header/session）、`tasks`（TASKS.md 当前六列表，用它判断文件占用）、`warnings`、`upgrade`（来自服务端最新版代码，非磁盘旧规则：`needed`/`version`/`items`/`hint`，即使老客户端规则文件过期也能据此发现升级能力）、文件清单、当月/上月 journal 索引、`global_skills` 全局技能清单；可选 `userName` 仅用于临时改名 |
 | `memory_read` | 读文件；`rev` 读 `.history` 旧版；超过 32KB 用 `next_offset` 续读；路径含 `skills/<name>/SKILL.md` 与只读的 `@global/skills/<name>/SKILL.md` |
 | `memory_write` | `create` / `append` / `replace`（必带 `expectedHash`）/ `reindex`（仅 RULE.md）；写技能文件时校验 frontmatter。姓名默认取客户端配置的 `X-Memory-User` 请求头（≤32 字，不能含竖线/换行），可选参数 `userName` 仅用于临时覆盖；优先级：参数 > 请求头 > 会话标签。名字用于 TASKS.md 推进者与 journal 命名；TASKS.md 固定六列，写入时自动升级旧四/五列并在 `warnings` 提示同文件占用（`TASK_CONFLICT`，不阻断） |
+| `doc_manage` | `add` / `update` / `delete` / `list` 管理 `docs/` 下的方案、计划与团队知识库文档；`add` 必填 `scene` 与 `examples`（服务端登记到 RULE.md 的「方案与计划索引」），`update` 带 `scene` 同步索引行，`delete` 同时移除索引行并留 `.history` 快照；需 `session`，全文用 `memory_read` 读 |
+| `memory_upgrade` | 老版本项目对齐到最新版：`action=check` 看差异 → `dry_run` 预演（不写盘）→ `apply` 执行（幂等、先快照、不删数据）。补齐 `docs/` 目录、RULE.md「方案与计划索引」小节与使用规则条款、TASKS.md 六列表头、未登记文档回填索引、刷新服务级规则；需 `session`。触发词：用户说「升级团队记忆 / 对齐规则 / 对齐目录」，或 `get_rules` 的 `upgrade.needed=true`。提示来自服务端最新版，老客户端磁盘规则过期也可直接调用 |
 | `memory_import` | 批量导入已有知识：模型先用自己的文件工具读源文档，再分批调它落盘，需 `session`，先 `dry_run` 预演 |
 | `skill_list` | 列出全局技能 + 当前项目技能（只读，无需 session），每项含 `scope/name/description/status/source_project/path` |
 | `skill_promote` | 项目技能提升为全局技能：`promote` 一步到位（写到与 `projects/` 平级的 `skills/<name>/SKILL.md`，并删除项目内副本）；需审批时用 `submit`（生成全局 pending）→ `approve`（转 approved，同样移除来源项目副本）/ `reject` / `cancel`，需 `session` |

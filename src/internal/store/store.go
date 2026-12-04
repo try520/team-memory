@@ -66,7 +66,7 @@ func allowedPath(rel string) bool {
 	case "RULE.md", "TASKS.md":
 		return true
 	}
-	if strings.HasPrefix(rel, "topics/") || strings.HasPrefix(rel, "journal/") {
+	if strings.HasPrefix(rel, "topics/") || strings.HasPrefix(rel, "journal/") || strings.HasPrefix(rel, "docs/") {
 		return true
 	}
 	// 技能文件：项目技能为 skills/<name>/SKILL.md；全局技能用 @global/ 前缀寻址。
@@ -344,11 +344,20 @@ func (s *Store) ListFiles(slug string) ([]FileEntry, error) {
 }
 
 func (s *Store) ListTopics(slug string) ([]string, error) {
+	return s.listMD(slug, "topics")
+}
+
+// ListDocs 列出 docs/ 下所有 md，用于文档索引体检。
+func (s *Store) ListDocs(slug string) ([]string, error) {
+	return s.listMD(slug, "docs")
+}
+
+func (s *Store) listMD(slug, sub string) ([]string, error) {
 	dir, err := s.ProjectDir(slug)
 	if err != nil {
 		return nil, err
 	}
-	root := filepath.Join(dir, "topics")
+	root := filepath.Join(dir, sub)
 	var out []string
 	err = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -449,12 +458,21 @@ func (s *Store) EnsureProjectLayout(slug string) error {
 	if err != nil {
 		return err
 	}
-	for _, sub := range []string{"", "topics", "journal", ".history"} {
+	for _, sub := range []string{"", "topics", "journal", "docs", ".history"} {
 		if err := os.MkdirAll(filepath.Join(dir, sub), 0o755); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// Remove 删除项目内一个 md 文件（调用方需已做路径白名单校验）。
+func (s *Store) Remove(slug, rel string) error {
+	p, err := s.Abs(slug, rel)
+	if err != nil {
+		return err
+	}
+	return os.Remove(p)
 }
 
 func (s *Store) WriteFileIfAbsent(slug, rel string, data []byte) (bool, error) {

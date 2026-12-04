@@ -1,6 +1,6 @@
 package mcpserver
 
-// toolDefs 返回所有工具的定义（记忆 4 个 + 技能 2 个）。工具不接受 project 参数：项目由端点路径决定。
+// toolDefs 返回所有工具的定义（记忆 5 个 + 技能 2 个）。工具不接受 project 参数：项目由端点路径决定。
 // 描述面向模型：写清「什么时候调、参数什么语义、返回什么结构、下一步做什么」。
 func toolDefs() []any {
 	return []any{
@@ -13,7 +13,8 @@ func toolDefs() []any {
 				"用返回索引里的「适用场景/举例」决定先读哪些最相关的主题文档，覆盖本次要碰的代码和数据即停，不够再继续；不必一次读完整 topics/ 目录。" +
 				"服务端会回显 user_name 与 user_name_source（param / header / session）：姓名通常来自客户端配置的 X-Memory-User 请求头，" +
 				"通常无需在工具参数里重复传；仅临时改用别的名字时才传 userName。" +
-				"返回结构：{project, rule_hash, session, user_name, user_name_source, service_rule, index, files[], tasks[], journal_index[], warnings[], journal_window, last_write, days_since_write, record_reminder}。",
+				"返回 upgrade 字段（来自服务端最新版，非磁盘旧规则）：needed、version、items[]、hint；needed=true 或用户说「升级团队记忆」时用 memory_upgrade 对齐。" +
+				"返回结构：{project, rule_hash, session, user_name, user_name_source, service_rule, index, files[], tasks[], journal_index[], warnings[], journal_window, last_write, days_since_write, record_reminder, upgrade}。",
 			"inputSchema": map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -145,6 +146,61 @@ func toolDefs() []any {
 							"additionalProperties": false,
 						},
 					},
+				},
+				"required":             []string{"session"},
+				"additionalProperties": false,
+			},
+			"annotations": map[string]any{"readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false},
+		},
+		map[string]any{
+			"name":  "doc_manage",
+			"title": "管理方案与计划文档（团队知识库）",
+			"description": "管理 docs/ 下的方案、计划与团队知识库文档（add/update/delete/list）。" +
+				"自然语言触发：「根据讨论生成 xx 方案 / 把这段计划存进知识库」→ add；「修改 / 更新 xx 方案」→ update；" +
+				"「删除 xx 方案」→ delete；「有哪些方案 / 计划」→ list。" +
+				"新建必须给 scene（什么场景必须读这份方案）与 examples（2~3 个真实提问），服务端按固定格式登记到 RULE.md 的方案索引；" +
+				"update 想同步索引行也带 scene；delete 会同时移除索引行并留 .history 快照。全文用 memory_read(path) 读取。" +
+				"必须带 memory_get_rules 返回的 session（未读规则返回 428 READ_RULES_FIRST）。" +
+				"返回结构：{ok, action, path?, hash?, lines?, index_updated?, docs?, warnings?, hint?, next?}。",
+			"inputSchema": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"action": map[string]any{"type": "string", "enum": []string{"add", "update", "delete", "list"},
+						"description": "add 新建 / update 改全文 / delete 删除 / list 列出全部文档"},
+					"path": map[string]any{"type": "string",
+						"description": "项目内相对路径，必须以 docs/ 开头、.md 结尾，如 docs/支付重构方案.md"},
+					"content":  map[string]any{"type": "string", "description": "文档全文；add 与 update 必填"},
+					"title":    map[string]any{"type": "string", "description": "索引里的文档名，省略取正文标题或文件名"},
+					"scene":    map[string]any{"type": "string", "description": "什么场景必须读，≤120 字；add 必填"},
+					"examples": map[string]any{"type": "array", "items": map[string]any{"type": "string"},
+						"description": "2~3 个真实提问；add 必填"},
+					"userName": map[string]any{"type": "string", "description": "自报姓名，可选；优先取 X-Memory-User 头，其次此参数，最后会话标签"},
+					"session":  map[string]any{"type": "string", "description": "memory_get_rules 返回的 session"},
+				},
+				"required":             []string{"action", "session"},
+				"additionalProperties": false,
+			},
+			"annotations": map[string]any{"readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": false},
+		},
+		map[string]any{
+			"name":  "memory_upgrade",
+			"title": "升级团队记忆到最新版（对齐功能/规则/目录）",
+			"description": "把按旧版本初始化的项目幂等对齐到最新版。触发：" +
+				"用户说「升级团队记忆 / 升级记忆 / 对齐规则 / 对齐目录」，或 memory_get_rules 返回的 upgrade.needed=true。" +
+				"三步：action=check 看差异清单（不写盘）→ action=dry_run 预演（不写盘）→ action=apply 真正执行。" +
+				"升级内容：补齐 docs/ 方案知识库目录、RULE.md 的「方案与计划索引」小节与使用规则条款、TASKS.md 六列表头、" +
+				"把 docs/ 下未登记文档回填索引、刷新服务级规则到最新版；所有改写先存 .history 快照，不删除用户数据，可重复执行。" +
+				"提示来自服务端最新版代码，即使客户端磁盘里的规则文件是旧的也可直接调用。" +
+				"必须带 memory_get_rules 返回的 session（未读规则返回 428 READ_RULES_FIRST）。" +
+				"返回结构：{ok, action, version, needed, items[{id,title,needed,detail}], applied[], snapshots[], hint, next}。",
+			"inputSchema": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"action": map[string]any{"type": "string", "enum": []string{"check", "dry_run", "apply"},
+						"description": "check 只看差异 / dry_run 预演不写盘 / apply 真正执行；可传 dry_run=true 等价于 action=dry_run"},
+					"dry_run": map[string]any{"type": "boolean", "description": "可选，等价于 action=dry_run，兼容旧调用习惯"},
+					"session": map[string]any{"type": "string", "description": "memory_get_rules 返回的 session"},
+					"userName": map[string]any{"type": "string", "description": "自报姓名，可选；升级不写入任何署名内容，仅为接口一致"},
 				},
 				"required":             []string{"session"},
 				"additionalProperties": false,

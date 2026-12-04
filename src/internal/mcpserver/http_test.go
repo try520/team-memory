@@ -163,8 +163,8 @@ func TestHTTPHandshakeAndTools(t *testing.T) {
 	}
 	result, _ := list["result"].(map[string]any)
 	tools, _ := result["tools"].([]any)
-	if len(tools) != 6 {
-		t.Fatalf("tools/list = %d tools, want 6", len(tools))
+	if len(tools) != 8 {
+		t.Fatalf("tools/list = %d tools, want 8", len(tools))
 	}
 	names := map[string]bool{}
 	for _, raw := range tools {
@@ -182,7 +182,7 @@ func TestHTTPHandshakeAndTools(t *testing.T) {
 			}
 		}
 	}
-	for _, want := range []string{"memory_get_rules", "memory_read", "memory_write", "memory_import", "skill_list", "skill_promote"} {
+	for _, want := range []string{"memory_get_rules", "memory_read", "memory_write", "doc_manage", "memory_upgrade", "memory_import", "skill_list", "skill_promote"} {
 		if !names[want] {
 			t.Fatalf("missing tool %s in %v", want, names)
 		}
@@ -203,6 +203,75 @@ func TestHTTPHandshakeAndTools(t *testing.T) {
 	c.h.ServeHTTP(meta, httptest.NewRequest(http.MethodGet, "/mcp", nil))
 	if meta.Code != 200 {
 		t.Fatalf("GET /mcp status=%d", meta.Code)
+	}
+}
+
+func TestHTTPUpgradeTool(t *testing.T) {
+	c := newTestClient(t)
+
+	// 未读规则直接调 → 428
+	if _, isErr := c.call("memory_upgrade", map[string]any{"action": "check"}); !isErr {
+		t.Fatal("无 session 的 memory_upgrade 应被拒绝")
+	}
+
+	rules, isErr := c.call("memory_get_rules", map[string]any{})
+	if isErr {
+		t.Fatal("get_rules 失败")
+	}
+	sess, _ := rules["session"].(string)
+	// 新初始化的项目已是最新，check 应 needed=false。
+	up, isErr := c.call("memory_upgrade", map[string]any{"action": "check", "session": sess})
+	if isErr || up["needed"] != false || up["ok"] != true {
+		t.Fatalf("upgrade check = %+v isErr=%v", up, isErr)
+	}
+	if up["version"] == nil || up["version"] == "" {
+		t.Fatal("upgrade check 应返回 version")
+	}
+	items, _ := up["items"].([]any)
+	if len(items) == 0 {
+		t.Fatal("upgrade check 应返回 items 差异清单")
+	}
+}
+
+func TestHTTPDocManageTool(t *testing.T) {
+	c := newTestClient(t)
+
+	// 未读规则直接调 → 428
+	_, isErr := c.call("doc_manage", map[string]any{"action": "list"})
+	if !isErr {
+		t.Fatal("无 session 的 doc_manage 应被拒绝")
+	}
+
+	rules, isErr := c.call("memory_get_rules", map[string]any{})
+	if isErr {
+		t.Fatal("get_rules 失败")
+	}
+	sess, _ := rules["session"].(string)
+
+	// add 并带 X-Memory-User
+	res, isErr := c.callWith(map[string]string{"X-Memory-User": "小赵"}, "doc_manage", map[string]any{
+		"action": "add", "session": sess, "path": "docs/灰度计划.md",
+		"content": "# 灰度计划\n\n10% → 50% → 100%。\n",
+		"scene":   "灰度发布排期讨论前必读", "examples": []string{"灰度怎么分批？"},
+	})
+	if isErr || res["ok"] != true || res["index_updated"] != true {
+		t.Fatalf("doc_manage add = %+v isErr=%v", res, isErr)
+	}
+
+	// memory_read 读全文
+	rd, isErr := c.call("memory_read", map[string]any{"path": "docs/灰度计划.md"})
+	if isErr || !strings.Contains(rd["content"].(string), "10%") {
+		t.Fatalf("read doc = %+v isErr=%v", rd, isErr)
+	}
+
+	// list 可见
+	list, isErr := c.call("doc_manage", map[string]any{"action": "list", "session": sess})
+	if isErr {
+		t.Fatalf("list: %+v", list)
+	}
+	docs, _ := list["docs"].([]any)
+	if len(docs) != 1 {
+		t.Fatalf("docs = %v", docs)
 	}
 }
 

@@ -249,13 +249,15 @@ vsix 不在仓库里（已被 `.gitignore` 排除）。自己构建见文末「�
 2. 开工时 `TASKS.md` 多了一行，做完那行消失；
 3. 收尾后 `journal/YYYY-MM/` 下新增一个 `<姓名>-<标题>-<hhmmss>.md`。
 
-服务端提供 6 个工具：
+服务端提供 7 个工具：
 
 | 工具 | 用途 |
 |---|---|
-| `memory_get_rules` | 读服务级规则 + 项目索引，返回 `session`、`tasks`（当前占用表）、`warnings`，写入前必须先调 |
+| `memory_get_rules` | 读服务级规则 + 项目索引，返回 `session`、`tasks`（当前占用表）、`warnings`、`upgrade`（是否需升级），写入前必须先调 |
 | `memory_read` | 读指定文件，支持历史版本与分页 |
 | `memory_write` | 新建/追加/整篇覆盖/补索引；写 journal 时自动改名并进索引 |
+| `doc_manage` | 增删改列 `docs/` 下的方案/计划文档（团队知识库），新增必填索引行 |
+| `memory_upgrade` | 把老版本项目幂等升级到最新版（对齐功能/规则/目录），`check`→`dry_run`→`apply`，先快照不删数据 |
 | `memory_import` | 批量导入已有知识，先 `dry_run` 预演 |
 | `skill_list` | 列出全局与项目技能 |
 | `skill_promote` | 技能提审与审批 |
@@ -347,6 +349,7 @@ data/
     ├── RULE.md                   项目索引表（模型第一眼读的）
     ├── TASKS.md                  开工前计划 + 文件占用表（六列）
     ├── topics/*.md               主题文档（知识正文）
+    ├── docs/*.md                 方案 / 计划 / 团队知识库文档
     ├── journal/YYYY-MM/<姓名>-<标题>-<hhmmss>.md  会话日志
     ├── journal/YYYY-MM.INDEX.md  当月日志索引
     └── .history/<相对路径>/<时间>.md  旧版本快照
@@ -360,6 +363,7 @@ data/
 | `projects/<slug>/RULE.md` | 项目首次被访问时自动生成；新建主题时自动插索引行；写技能时自动更新「## 技能」段，`reindex` 补漏 | 每次 `get_rules` 返回全文与 `warnings` | 手改会让旧 session 失效（`RULE_CHANGED`），需重新 `get_rules`；索引写错在下次 `get_rules` 报 `missing_in_index` / `missing_file` / `index_too_large` / `row_too_long` |
 | `TASKS.md` | 项目首次访问时生成；表格行由 `memory_write` 写入 | `get_rules.tasks` 直接返回解析后的行；需要原文时 `memory_read` | 六列：任务 / 状态 / 下一步 / 涉及文件 / 推进者（自报） / 更新时间。写入时服务端把旧四列、五列自动升级为六列，并补「推进者」与「更新时间」；任务完成要删行。手改后同样要重新 `get_rules` 才能写 |
 | `topics/*.md` | `memory_write`（新建必须带索引行）或 `memory_import` | `memory_read` 按索引「适用场景」挑选阅读 | `replace` 前自动快照到 `.history`；直接删除会留下索引行，下次 `get_rules` 报 `missing_file` |
+| `docs/*.md` | `doc_manage`（add/update/delete/list；新建必须带 scene/examples 登记方案索引） | `memory_read` 读全文；`get_rules` 里「方案与计划索引」按场景引导 | `update`/`delete` 自动同步方案索引；`delete` 留 `.history` 快照。手改后若索引行对不上，`get_rules` 报 `missing_in_doc_index` / `missing_file` |
 | `journal/YYYY-MM/<姓名>-<标题>-<hhmmss>.md` | 模型收尾时 `memory_write` 写入，服务端按 `userName`（缺省会话标签）与当前时间重命名，并保留你给的文件名做标题 | 不在 `get_rules` 正文里，只在当月索引中出现 | 可直接删除，索引行不会自动清理；不影响主题文档 |
 | `journal/YYYY-MM.INDEX.md` | 写 journal 时由服务端自动追加一行（列为「日期 / 会话标签 / 一句话 / 文件」） | `get_rules` 返回当月与上月的索引文件清单，模型按需 `memory_read` | 手改不会立刻报错，但会与日志文件不一致；没有强校验。已有旧文件保留原「人」表头，仅追加新行 |
 | `.history/<相对路径>/<时间>.md` | 任何 `replace` 或 `import(mode=replace)` 覆盖前自动生成 | `memory_read` 传 `rev` 读取旧版本 | 每个文件只保留最近 50 份，自动清理；删掉只丢历史，不影响当前内容 |
@@ -367,7 +371,7 @@ data/
 
 **自动维护 vs 人工编辑**
 
-- 服务端自动维护：`RULE.md` 的索引行、`journal/*.INDEX.md`、journal 文件名、`.history/`、`.pid`、`skills/` 目录本身、`TASKS.md` 的「推进者/更新时间」两列。
+- 服务端自动维护：`RULE.md` 的索引行（含方案与计划索引）、`journal/*.INDEX.md`、journal 文件名、`.history/`、`.pid`、`skills/` 目录本身、`TASKS.md` 的「推进者/更新时间」两列。
 - 鼓励人工编辑：`_service/RULES.md`、`topics/*.md` 正文、`TASKS.md` 的「任务/状态/下一步/涉及文件」、项目 `RULE.md` 里索引行的「适用场景」。
 - 直接改磁盘文件不会触发写入校验，也不会更新 session 的规则哈希；改动只在**下一次 `get_rules`** 被感知，索引问题也到那时才以 `warnings` 形式报出。
 

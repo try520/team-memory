@@ -100,6 +100,8 @@ type RulesResp struct {
 	RecordReminder string `json:"record_reminder,omitempty"`
 	// GlobalSkills 是全局技能清单，随每次 get_rules 自动列出（含 pending）。
 	GlobalSkills []SkillInfo `json:"global_skills"`
+	// Upgrade 来自服务端最新代码（不是磁盘上的旧规则），让老客户端也能发现升级能力。
+	Upgrade *UpgradeInfo `json:"upgrade,omitempty"`
 }
 
 type ReadResp struct {
@@ -259,10 +261,10 @@ func (s *Service) GetRulesAs(slug, paramUser, headerUser string) (*RulesResp, *E
 		files = append(files, FileInfo{Path: f.Path, Lines: f.Lines, Updated: f.Updated})
 	}
 
-	// 记录活跃度：只统计 topics/ 与 journal/，模板文件不算「记录」。
+	// 记录活跃度：只统计 topics/、docs/ 与 journal/，模板文件不算「记录」。
 	var lastRecord time.Time
 	for _, f := range all {
-		if strings.HasPrefix(f.Path, "topics/") || strings.HasPrefix(f.Path, "journal/") {
+		if strings.HasPrefix(f.Path, "topics/") || strings.HasPrefix(f.Path, "docs/") || strings.HasPrefix(f.Path, "journal/") {
 			if f.Updated.After(lastRecord) {
 				lastRecord = f.Updated
 			}
@@ -317,6 +319,7 @@ func (s *Service) GetRulesAs(slug, paramUser, headerUser string) (*RulesResp, *E
 		DaysSinceWrite: days,
 		RecordReminder: reminder,
 		GlobalSkills:   globalSkills,
+		Upgrade:        s.upgradeInfo(slug),
 	}, nil
 }
 
@@ -459,7 +462,7 @@ func (s *Service) available(slug string) []string {
 }
 
 func allowedHint() string {
-	return "允许的路径：RULE.md、TASKS.md、topics/**.md、journal/**.md、skills/<name>/SKILL.md，只读 @global/skills/<name>/SKILL.md；不能含 ..、不能是绝对路径"
+	return "允许的路径：RULE.md、TASKS.md、topics/**.md、docs/**.md（方案/计划）、journal/**.md、skills/<name>/SKILL.md，只读 @global/skills/<name>/SKILL.md；不能含 ..、不能是绝对路径"
 }
 
 func (s *Service) Write(slug string, req WriteReq) (*WriteResp, *Error) {
@@ -986,7 +989,9 @@ func truncateRunes(s string, n int) string {
 func (s *Service) warnings(slug, ruleMD string) []Warning {
 	var out []Warning
 	idx := ParseIndex(ruleMD)
+	docIdx := ParseDocIndex(ruleMD)
 	topics, _ := s.st.ListTopics(slug)
+	docs, _ := s.st.ListDocs(slug)
 	for _, t := range topics {
 		if _, ok := idx.Find(t); !ok {
 			out = append(out, Warning{
@@ -996,12 +1001,30 @@ func (s *Service) warnings(slug, ruleMD string) []Warning {
 			})
 		}
 	}
+	for _, d := range docs {
+		if _, ok := docIdx.Find(d); !ok {
+			out = append(out, Warning{
+				Type: "missing_in_doc_index",
+				Path: d,
+				Hint: "这篇方案/计划还没登记到 RULE.md 的方案索引，模型找不到它。用 doc_manage(update) 带 scene/examples 补行，或手工编辑 RULE.md。",
+			})
+		}
+	}
 	for _, r := range idx.Rows {
 		if !s.st.Exists(slug, r.Path) {
 			out = append(out, Warning{
 				Type: "missing_file",
 				Path: r.Path,
 				Hint: "索引指向的主题文件不存在（改过名或删了）。补文件或手工删掉这行索引；reindex 不会自动删行。",
+			})
+		}
+	}
+	for _, r := range docIdx.Rows {
+		if !s.st.Exists(slug, r.Path) {
+			out = append(out, Warning{
+				Type: "missing_file",
+				Path: r.Path,
+				Hint: "方案索引指向的文档不存在（改过名或删了）。用 doc_manage(delete) 清理索引行，或补回文件。",
 			})
 		}
 	}

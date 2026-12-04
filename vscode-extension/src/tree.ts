@@ -26,7 +26,7 @@ export function warningTitle(type: string): string {
   return WARNING_TITLES[type] || type;
 }
 
-/** 侧边栏树：一个根节点（项目）+ 规则 / 任务 / 主题 / journal（按月）/ 索引警告。 */
+/** 侧边栏树：一个根节点（项目）+ 规则 / 任务 / 主题 / 方案与计划 / journal（按月）/ 索引警告。 */
 export class MemoryTreeProvider implements vscode.TreeDataProvider<TreeNode> {
   private readonly emitter = new vscode.EventEmitter<TreeNode | undefined>();
   readonly onDidChangeTreeData = this.emitter.event;
@@ -63,6 +63,7 @@ export class MemoryTreeProvider implements vscode.TreeDataProvider<TreeNode> {
 
     const files = rules.files || [];
     const topics = files.filter((f) => f.path.startsWith('topics/'));
+    const docs = files.filter((f) => f.path.startsWith('docs/'));
     const journals = files.filter((f) => f.path.startsWith('journal/'));
 
     const root = new vscode.TreeItem(project, vscode.TreeItemCollapsibleState.Expanded);
@@ -80,6 +81,7 @@ export class MemoryTreeProvider implements vscode.TreeDataProvider<TreeNode> {
     if (skills) children.push(skills);
 
     if (topics.length > 0) children.push(this.topicGroup(topics));
+    if (docs.length > 0) children.push(this.docGroup(docs));
     if (journals.length > 0) children.push(this.journalGroup(journals));
 
     const warnings = rules.warnings || [];
@@ -186,6 +188,17 @@ export class MemoryTreeProvider implements vscode.TreeDataProvider<TreeNode> {
     const children = topics
       .sort((a, b) => a.path.localeCompare(b.path))
       .map((f) => this.fileNode(f, f.path, f.path.slice('topics/'.length).replace(/\.md$/, '')));
+    return { item, children };
+  }
+
+  /** 方案 / 计划 / 团队知识库（docs/）。 */
+  private docGroup(docs: FileInfo[]): TreeNode {
+    const item = new vscode.TreeItem('方案与计划', vscode.TreeItemCollapsibleState.Collapsed);
+    item.iconPath = new vscode.ThemeIcon('lightbulb');
+    item.description = `${docs.length}`;
+    const children = docs
+      .sort((a, b) => a.path.localeCompare(b.path))
+      .map((f) => this.fileNode(f, f.path, f.path.slice('docs/'.length).replace(/\.md$/, '')));
     return { item, children };
   }
 

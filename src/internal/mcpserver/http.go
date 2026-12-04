@@ -16,7 +16,7 @@ import (
 )
 
 const (
-	Version         = "0.1.8"
+	Version         = "0.1.9"
 	DefaultProtocol = "2025-06-18"
 	SessionHeader   = "Mcp-Session-Id"
 	ProtocolHeader  = "MCP-Protocol-Version"
@@ -81,7 +81,7 @@ func (s *Server) handleMeta(w http.ResponseWriter, r *http.Request) {
 		"version":  Version,
 		"protocol": DefaultProtocol,
 		"projects": s.svc.ListProjects(),
-		"tools":    []string{"memory_get_rules", "memory_read", "memory_write", "memory_import", "skill_list", "skill_promote"},
+		"tools":    []string{"memory_get_rules", "memory_read", "memory_write", "doc_manage", "memory_upgrade", "memory_import", "skill_list", "skill_promote"},
 		"endpoint": "/mcp/<project>",
 		"import":   "/import/<project>",
 		"hint":     "项目由 URL 路径绑定，工具不接受 project 参数；初始化历史知识用 POST /import/<project>。",
@@ -318,10 +318,14 @@ func (s *Server) handleMessage(req *rpcRequest, project string, r *http.Request)
 					"按索引「适用场景」选与本次业务最相关的 memory_read，覆盖本次要碰的代码和数据即停，不够再继续；需要源码与字段时按文档里的路径读仓库、按表名查库，不要一次读完 topics/。" +
 					"任务收尾必须回写：命中服务级规则第 4 条任一硬条件（定了方案/踩坑解决/接口或表结构变更/关键结论/任务状态变化/纠正旧结论）就立即 memory_write；" +
 					"每次会话都写 journal，确实无事可记也写「本次无需记录：原因」；写入响应里的 next 会告诉你下一步。" +
-					"首次接入已有项目时，用你自己的文件工具读源文档，分批调 memory_import（先 dry_run 预演），把历史知识导入，再用 memory_write 记本次结论。" +
+					"首次接入已有项目时，分批调 memory_import（先 dry_run 预演）导入历史知识。" +
+					"方案 / 计划 / 团队知识库：用 doc_manage 增删改用 docs/ 下的 md（add 必填 scene/examples 登记方案索引，update 改全文，delete 连带清索引，list 列出），全文用 memory_read 读。" +
 					"技能：用户说「根据之前的操作生成 xx 技能」用 memory_write 写 skills/<name>/SKILL.md（frontmatter 含 name/description）；" +
 					"「修改 / 完善 xx 技能」用 memory_write 的 append/replace；「把 xx 技能提升为全局技能」用 skill_promote(action=submit) 提审，" +
 					"再由维护者 approve；全局技能会自动列在各项目 get_rules 的 global_skills 中，可用 skill_list 查看。" +
+					"升级：get_rules 的 upgrade 字段若提示 needed，或用户说「升级团队记忆 / 对齐规则 / 对齐目录」，" +
+					"用 memory_upgrade 依次 action=check 看差异、action=dry_run 预演、action=apply 执行（幂等、先快照、不删数据）；" +
+					"即使你的规则文件是旧的也可直接调用——工具清单与升级提示来自服务端最新版。" +
 					"协作：get_rules 返回的 tasks 就是 TASKS.md 的当前六列表（谁、在做什么、占了哪些文件），不用再单独读；" +
 					"只要本次任务要改 1 个及以上文件，就先 memory_write 在 TASKS.md 登记一行（任务/状态/下一步/涉及文件），再动代码；" +
 					"要改的文件若已出现在 tasks 里别人的行，先说明并避开或沟通；做完立刻删掉自己那行。服务端只在 warnings 里提示 TASK_CONFLICT，不阻断；这不是锁，兜底是按文件串行 + expectedHash。" +
@@ -467,6 +471,19 @@ func (s *Server) callTool(raw json.RawMessage, project, headerUser string) (any,
 			return toolError(e), nil
 		}
 		return toolOK(resp), nil
+	case "doc_manage":
+		var a kb.DocReq
+		if err := json.Unmarshal(p.Arguments, &a); err != nil {
+			return nil, &rpcError{Code: -32602, Message: "arguments 解析失败", Data: map[string]any{
+				"hint": "需要 {action, session, path?, content?, title?, scene?, examples?, userName?}",
+			}}
+		}
+		a.HeaderUser = headerUser
+		resp, e := s.svc.DocManage(project, a)
+		if e != nil {
+			return toolError(e), nil
+		}
+		return toolOK(resp), nil
 	case "memory_import":
 		var a struct {
 			Session string              `json:"session"`
@@ -484,6 +501,19 @@ func (s *Server) callTool(raw json.RawMessage, project, headerUser string) (any,
 		resp, e := s.svc.ImportFromTool(project, a.Session, kb.ImportReq{
 			Mode: a.Mode, DryRun: a.DryRun, RuleMD: a.RuleMD, Files: a.Files, Index: a.Index,
 		})
+		if e != nil {
+			return toolError(e), nil
+		}
+		return toolOK(resp), nil
+	case "memory_upgrade":
+		var a kb.UpgradeReq
+		if err := json.Unmarshal(p.Arguments, &a); err != nil {
+			return nil, &rpcError{Code: -32602, Message: "arguments 解析失败", Data: map[string]any{
+				"hint": "需要 {session, action?:check|dry_run|apply, dry_run?:bool}",
+			}}
+		}
+		a.HeaderUser = headerUser
+		resp, e := s.svc.Upgrade(project, a)
 		if e != nil {
 			return toolError(e), nil
 		}
@@ -515,7 +545,7 @@ func (s *Server) callTool(raw json.RawMessage, project, headerUser string) (any,
 		return toolOK(resp), nil
 	default:
 		return nil, &rpcError{Code: -32602, Message: "未知工具: " + p.Name, Data: map[string]any{
-			"available": []string{"memory_get_rules", "memory_read", "memory_write", "memory_import", "skill_list", "skill_promote"},
+			"available": []string{"memory_get_rules", "memory_read", "memory_write", "doc_manage", "memory_upgrade", "memory_import", "skill_list", "skill_promote"},
 		}}
 	}
 }

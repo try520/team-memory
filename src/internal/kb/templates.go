@@ -53,6 +53,21 @@ const serviceRules = `# 团队研发记忆服务 · 服务级规则
    - 这是自报的协作约定，不是锁：同时开工仍可能撞上。服务端在写入时若发现同路径被其他会话登记，会在 warnings 里提示哪一行、谁登记，
      但不阻断；真正的兜底是服务端按文件串行 + replace 的 expectedHash 校验。
 
+9. docs/ 目录放方案与计划（如 docs/支付重构方案.md），也是团队开发知识库的一部分。用 doc_manage 增删改用：
+   - 「根据讨论生成 xx 方案 / 把这段计划存进知识库」：doc_manage(action=add, path=docs/xx.md, content=正文, scene/examples=索引行)；
+   - 「修改 / 更新 xx 方案」：doc_manage(action=update, path=docs/xx.md, content=全文)；
+   - 「删除 xx 方案」：doc_manage(action=delete, path=docs/xx.md)；
+   - 「有哪些方案 / 计划」：doc_manage(action=list)。
+   新增必须给 scene（什么场景必须读）与 examples（2~3 个真实提问），服务端登记到 RULE.md 的方案索引；全文用 memory_read 读取。
+   update 同步索引行请带上 scene；删除会同时移除索引行并留 .history 快照。
+
+10. 升级：用户说「升级团队记忆 / 升级记忆 / 对齐规则 / 对齐目录」时，调 memory_upgrade：
+    - 先 action=check 看当前项目与最新版在功能/规则/目录上的差异；
+    - 再 action=dry_run 预演（不写盘），最后 action=apply 幂等升级。
+    升级会补齐 docs/ 方案知识库、RULE.md 方案索引与规则条款、TASKS.md 六列表头、刷新服务级规则，
+    所有改写先存 .history 快照，不删用户数据。get_rules 的 upgrade 字段也会主动提示是否需要升级。
+    老客户端磁盘里的规则可能是旧的，但工具清单与 upgrade 提示来自服务端最新版，可直接据此调用 memory_upgrade。
+
 ## 技能文档骨架（新建 skills/<name>/SKILL.md 照此写）
 
 ---
@@ -104,6 +119,13 @@ func projectRuleTemplate(slug string) string {
 写到什么程度、什么时候必须写，以服务级规则第 4 条为准；本文件只负责「哪篇、索引行怎么填」。
 
 ## 文档索引
+
+| 文档 | 适用场景 | 举例 |
+| --- | --- | --- |
+
+## 方案与计划索引
+
+（docs/ 下的方案、计划与团队知识库文档，用 doc_manage 增删改用；新增时必须给 scene 与 examples。）
 
 | 文档 | 适用场景 | 举例 |
 | --- | --- | --- |
