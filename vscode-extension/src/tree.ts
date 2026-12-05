@@ -81,7 +81,8 @@ export class MemoryTreeProvider implements vscode.TreeDataProvider<TreeNode> {
     if (skills) children.push(skills);
 
     if (topics.length > 0) children.push(this.topicGroup(topics));
-    if (docs.length > 0) children.push(this.docGroup(docs));
+    // 方案与计划目录由服务端初始化时创建，即便还没有文档也显示出来，便于发现入口。
+    children.push(this.docGroup(docs));
     if (journals.length > 0) children.push(this.journalGroup(journals));
 
     const warnings = rules.warnings || [];
@@ -195,7 +196,14 @@ export class MemoryTreeProvider implements vscode.TreeDataProvider<TreeNode> {
   private docGroup(docs: FileInfo[]): TreeNode {
     const item = new vscode.TreeItem('方案与计划', vscode.TreeItemCollapsibleState.Collapsed);
     item.iconPath = new vscode.ThemeIcon('lightbulb');
-    item.description = `${docs.length}`;
+    item.description = docs.length > 0 ? `${docs.length}` : '空';
+    item.tooltip = 'docs/ 下的方案、计划与团队知识库文档';
+    if (docs.length === 0) {
+      const empty = new vscode.TreeItem('暂无文档', vscode.TreeItemCollapsibleState.None);
+      empty.description = '把方案或计划放进 docs/';
+      empty.tooltip = '让大模型用 doc_manage 新增，或直接在此目录下新建 .md';
+      return { item, children: [{ item: empty }] };
+    }
     const children = docs
       .sort((a, b) => a.path.localeCompare(b.path))
       .map((f) => this.fileNode(f, f.path, f.path.slice('docs/'.length).replace(/\.md$/, '')));
