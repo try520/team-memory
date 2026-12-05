@@ -15,6 +15,7 @@ bin/
 node_modules/
 vscode-extension/out/
 *.vsix
+!vscode-extension/team-memory-0.2.0.vsix
 *.tsbuildinfo
 
 # 临时文件、日志与本地配置

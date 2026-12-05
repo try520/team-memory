@@ -2,7 +2,7 @@
 
 在编辑器里浏览、编辑团队研发记忆服务（team-memory）中的项目记忆：切换项目、看 RULE 索引、按主题/journal 浏览、直接改文件保存回服务、查看索引警告并执行 reindex。
 
-> 版本对应：插件 `0.1.9` 可连服务端 `0.1.1+`（当前服务端 `0.1.9`）。两者独立发版，同一小版本号表示该组合已联调；插件可连更高版本服务端。
+> 版本对应：插件 `0.2.0` 可连服务端 `0.1.1+`（当前服务端 `0.2.0`）。两者独立发版，同一小版本号表示该组合已联调；插件可连更高版本服务端。
 
 ## 安装
 
@@ -11,25 +11,25 @@
 ### VS Code
 
 1. 打开扩展面板（`Ctrl+Shift+X`）→ 右上角 `...` → **Install from VSIX...**
-2. 选择 `team-memory-0.1.9.vsix`
+2. 选择 `team-memory-0.2.0.vsix`
 3. 装完重载窗口（`Ctrl+Shift+P` → `Developer: Reload Window`）
 
 命令行方式（`code` 在 PATH 里时）：
 
 ```powershell
-code --install-extension .\team-memory-0.1.9.vsix
+code --install-extension .\team-memory-0.2.0.vsix
 ```
 
 ### Trae
 
 1. 打开扩展面板 → 右上角 `...` → **Install from VSIX...**
-2. 选择同一个 `team-memory-0.1.9.vsix`
+2. 选择同一个 `team-memory-0.2.0.vsix`
 3. 重载窗口
 
 如果 Trae 的安装目录下有命令行工具（`Trae.exe` / `trae.cmd`），也可以：
 
 ```powershell
-& "C:\path\to\Trae.exe" --install-extension .\team-memory-0.1.9.vsix
+& "C:\path\to\Trae.exe" --install-extension .\team-memory-0.2.0.vsix
 ```
 
 装好后左侧活动栏会出现「团队记忆」图标。
@@ -138,7 +138,7 @@ code --install-extension .\team-memory-0.1.9.vsix
 ```yaml
 services:
   memory:
-    image: registry.cn-hangzhou.aliyuncs.com/mybase-tools/develop-memory:0.1.9
+    image: registry.cn-hangzhou.aliyuncs.com/mybase-tools/develop-memory:0.2.0
     container_name: team-memory
     restart: unless-stopped
     ports:
@@ -172,7 +172,7 @@ docker compose up -d
 docker ps                       # STATUS 变成 healthy 即正常
 
 curl -s http://127.0.0.1:28080/healthz
-# {"ok":true,"pid":1,"projects":0,"sessions":0,"uptime_s":5,"version":"0.1.9"}
+# {"ok":true,"pid":1,"projects":0,"sessions":0,"uptime_s":5,"version":"0.2.0"}
 
 curl -s http://127.0.0.1:28080/mcp
 # 返回 service、version、projects、tools 列表
@@ -219,7 +219,7 @@ tar czf memory-$(date +%F).tgz -C ./data .
 curl -s http://<your-server>:28080/mcp
 # {"endpoint":"/mcp/<project>","projects":["my-project","my-other-project"],"protocol":"2025-06-18",
 #  "service":"team-memory","tools":["memory_get_rules","memory_read","memory_write","memory_import","skill_list","skill_promote"],
-#  "version":"0.1.9",...}
+#  "version":"0.2.0",...}
 ```
 
 它不是 MCP 端点：`POST /mcp` 会返回 `400 {"error":"PROJECT_REQUIRED"}`。客户端一律指向 `/mcp/<project>`。
@@ -239,7 +239,7 @@ npx vsce package --no-dependencies --allow-missing-repository `
   --baseImagesUrl "https://github.com/try520/team-memory/raw/main/vscode-extension"
 ```
 
-`--baseContentUrl` 不能省：仓库主地址在 Gitee，vsce 自动检测不到 README 里相对链接的基准，不加会直接报错。产物是 `team-memory-0.1.9.vsix`（约 28 KB），已被 `.gitignore` 忽略，不进仓库。
+`--baseContentUrl` 不能省：仓库主地址在 Gitee，vsce 自动检测不到 README 里相对链接的基准，不加会直接报错。产物是 `team-memory-0.2.0.vsix`（约 29 KB），已入库（与 `out/` 编译产物不同，vsix 提交进仓库便于同事直接安装）。
 
 调试：用 VS Code 打开 `vscode-extension` 目录，按 `F5` 启动扩展开发宿主。
 
@@ -250,16 +250,16 @@ npx vsce package --no-dependencies --allow-missing-repository `
 1. **本机安装（验证用）**
 
 ```powershell
-code --install-extension .\team-memory-0.1.9.vsix
+code --install-extension .\team-memory-0.2.0.vsix
 ```
 
 Trae 也一样：扩展面板右上角 `...` → **Install from VSIX...** 选文件，装完 `Ctrl+Shift+P` → `Developer: Reload Window`。
 
-2. **发给同事**：直接发 `team-memory-0.1.9.vsix`，对方用上面同样的方式安装。内网、访问不了市场时用这个。
+2. **发给同事**：直接发 `team-memory-0.2.0.vsix`，对方用上面同样的方式安装。内网、访问不了市场时用这个。
 
 3. **上架市场（可选，本仓库目前没做）**
    - VS Code Marketplace：`package.json` 补 `publisher`，在 Azure DevOps 申请带 Marketplace 权限的 Personal Access Token，然后 `npx vsce publish -p <token>`。
-   - Open VSX：`npx ovsx publish team-memory-0.1.9.vsix -p <token>`。
+   - Open VSX：`npx ovsx publish team-memory-0.2.0.vsix -p <token>`。
    - Trae 有自己的扩展市场，是否开放上传需查其开发者后台（未验证）。
 
 改版本号时要同步三处：`package.json` 的 `version`、`package-lock.json` 里根与 `packages[""]` 的 `version`、`src/client.ts` 的 `CLIENT_VERSION`。

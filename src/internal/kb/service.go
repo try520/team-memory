@@ -133,14 +133,16 @@ type WriteReq struct {
 }
 
 type WriteResp struct {
-	OK           bool      `json:"ok"`
-	Path         string    `json:"path"`
-	Hash         string    `json:"hash"`
-	Lines        int       `json:"lines"`
-	IndexUpdated bool      `json:"index_updated"`
-	Warnings     []Warning `json:"warnings,omitempty"`
-	Hint         string    `json:"hint,omitempty"`
-	Next         string    `json:"next,omitempty"`
+	OK           bool   `json:"ok"`
+	Path         string `json:"path"`
+	Hash         string `json:"hash"`
+	Lines        int    `json:"lines"`
+	IndexUpdated bool   `json:"index_updated"`
+	// IndexRowRemoved 表示删除主题时同步移除了 RULE.md 里对应的索引行。
+	IndexRowRemoved bool      `json:"index_row_removed,omitempty"`
+	Warnings        []Warning `json:"warnings,omitempty"`
+	Hint            string    `json:"hint,omitempty"`
+	Next            string    `json:"next,omitempty"`
 }
 
 // EnsureServiceLayout 创建数据目录骨架与服务级规则。
@@ -467,9 +469,9 @@ func allowedHint() string {
 
 func (s *Service) Write(slug string, req WriteReq) (*WriteResp, *Error) {
 	switch req.Mode {
-	case "create", "append", "replace", "reindex":
+	case "create", "append", "replace", "reindex", "delete":
 	default:
-		return nil, errf("BAD_REQUEST", 400, "mode 非法", `mode 只能是 create / append / replace / reindex`)
+		return nil, errf("BAD_REQUEST", 400, "mode 非法", `mode 只能是 create / append / replace / reindex / delete`)
 	}
 	if e := s.lookupSession(req.Session, slug); e != nil {
 		return nil, e
@@ -511,6 +513,10 @@ func (s *Service) Write(slug string, req WriteReq) (*WriteResp, *Error) {
 	oldHash := ""
 	if exists {
 		oldHash = sha256Hex(old)
+	}
+
+	if req.Mode == "delete" {
+		return s.deleteTopic(slug, rel, old, oldHash, exists, req)
 	}
 
 	isTopic := strings.HasPrefix(rel, "topics/")
@@ -695,14 +701,85 @@ func (s *Service) insertIndexRow(slug, rel string, row IndexRow, title string) (
 	}
 	// 索引是我们自己补的，不算使用者改了规则：把本项目的 session 对齐到新 hash。
 	if h, e := s.ruleHash(slug); e == nil {
-		s.mu.Lock()
-		for k, v := range s.sessions {
-			if v.project == slug {
-				v.ruleHash = h
-				s.sessions[k] = v
-			}
+		s.alignSessions(slug, h)
+	}
+	return true, nil
+}
+
+// alignSessions 把某项目的会话规则 hash 对齐到当前 RULE.md。
+// 服务端自己维护索引（插入/删除行）不算使用者改了规则，不应让 session 失效。
+func (s *Service) alignSessions(slug, h string) {
+	s.mu.Lock()
+	for k, v := range s.sessions {
+		if v.project == slug {
+			v.ruleHash = h
+			s.sessions[k] = v
 		}
-		s.mu.Unlock()
+	}
+	s.mu.Unlock()
+}
+
+// deleteTopic 物理删除 topics/ 下的主题文档：先留历史快照，再删文件，
+// 最后同步移除 RULE.md「文档索引」里对应的索引行。带 expectedHash 时先校验，防误删。
+func (s *Service) deleteTopic(slug, rel string, old []byte, oldHash string, exists bool, req WriteReq) (*WriteResp, *Error) {
+	if !strings.HasPrefix(rel, "topics/") {
+		return nil, errf("BAD_REQUEST", 400, "delete 只能删除 topics/ 下的主题文档",
+			"方案/计划用 doc_manage(action=delete)，技能与 RULE.md/TASKS.md/journal 不提供删除。")
+	}
+	if !exists {
+		return nil, errf("NOT_FOUND", 404, "主题不存在，无法 delete", "确认路径后重试。")
+	}
+	if h := strings.TrimSpace(req.ExpectedHash); h != "" && h != oldHash {
+		return nil, &Error{Code: "HASH_MISMATCH", Status: 409, Message: "内容已被其他人改过", Hint: "重新 memory_read 拿最新 hash，确认后带上 expectedHash 重试删除。", Extra: map[string]any{"hash": oldHash, "path": rel}}
+	}
+
+	if err := s.st.Snapshot(slug, rel, old); err != nil {
+		return nil, errf("INTERNAL", 500, "写历史快照失败", err.Error())
+	}
+	if err := s.st.Remove(slug, rel); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, errf("INTERNAL", 500, "删除主题失败", err.Error())
+	}
+	rowRemoved, ierr := s.removeTopicIndexRow(slug, rel)
+	if ierr != nil {
+		return nil, ierr
+	}
+
+	rule, _, _ := s.st.ReadFile(slug, "RULE.md")
+	resp := &WriteResp{
+		OK:              true,
+		Path:            rel,
+		IndexRowRemoved: rowRemoved,
+		Warnings:        s.warnings(slug, string(rule)),
+		Hint:            "主题文件已物理删除（.history 仍有快照）。",
+	}
+	if rowRemoved {
+		resp.Hint = "主题文件已物理删除，RULE.md 索引行已同步移除；.history 仍有快照。"
+	}
+	resp.Next = "确认没有别的主题/docs 还引用它；收尾按需写 journal。"
+	return resp, nil
+}
+
+// removeTopicIndexRow 删除「## 文档索引」里指向 rel 的那一行。
+func (s *Service) removeTopicIndexRow(slug, rel string) (bool, *Error) {
+	unlock := s.st.Lock(slug + "|RULE.md")
+	defer unlock()
+
+	rule, _, err := s.st.ReadFile(slug, "RULE.md")
+	if err != nil {
+		return false, errf("INTERNAL", 500, "读取 RULE.md 失败", err.Error())
+	}
+	md, removed := RemoveRow(string(rule), indexHeading, rel)
+	if !removed {
+		return false, nil
+	}
+	if err := s.st.Snapshot(slug, "RULE.md", rule); err != nil {
+		return false, errf("INTERNAL", 500, "写历史快照失败", err.Error())
+	}
+	if err := s.st.WriteAtomic(slug, "RULE.md", []byte(md)); err != nil {
+		return false, errf("INTERNAL", 500, "写 RULE.md 失败", err.Error())
+	}
+	if h, e := s.ruleHash(slug); e == nil {
+		s.alignSessions(slug, h)
 	}
 	return true, nil
 }

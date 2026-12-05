@@ -16,7 +16,7 @@ import (
 )
 
 const (
-	Version         = "0.1.9"
+	Version         = "0.2.0"
 	DefaultProtocol = "2025-06-18"
 	SessionHeader   = "Mcp-Session-Id"
 	ProtocolHeader  = "MCP-Protocol-Version"

@@ -52,7 +52,9 @@ func toolDefs() []any {
 				"何时写：命中服务级规则第 4 条任一条件（定了方案或取舍、踩坑并解决、接口/表/配置/依赖变更、关键结论、任务状态变化、纠正旧结论）就立即写，不要等被问、不要攒着；每次会话收尾都写 journal，无事写「本次无需记录：原因」。" +
 				"mode=create 新建文件（已存在返回 409）；append 追加内容（journal、结论、坑，不改旧内容）；" +
 				"replace 整篇覆盖，必须带 expectedHash（memory_read 返回的 hash），覆盖前自动留历史快照，hash 不符返回 409 HASH_MISMATCH；" +
-				"reindex 只作用于 RULE.md，为 topics/ 下没登记的主题补默认行（行尾 <!-- auto -->），不删任何已有行。" +
+				"reindex 只作用于 RULE.md，为 topics/ 下没登记的主题补默认行（行尾 <!-- auto -->），不删任何已有行；" +
+				"delete 物理删除 topics/ 下的主题文档：先留 .history 快照再删文件，并同步移除 RULE.md「文档索引」里对应的行（返回 index_row_removed）；" +
+				"建议先 memory_read 拿 hash 再作为 expectedHash 传入，防误删；delete 不允许删 RULE.md/TASKS.md/journal/技能，方案与计划用 doc_manage(action=delete)。" +
 				"新建 topics/ 下的主题必须同时给 index.scene（什么场景必须读，≤120 字）与 index.examples（2~3 个真实提问），" +
 				"否则返回 409 INDEX_ROW_REQUIRED；服务端会把索引行按固定格式插入 RULE.md。写 journal/YYYY-MM/ 下的 .md 时，" +
 				"服务端会自动改名为 <姓名>-<标题>-<hhmmss>.md（无名则用会话标签；标题取自你给的文件名，占位名退回正文首行）并向当月 journal 索引追加一行。返回结构：{ok, path, hash, lines, index_updated, warnings?, hint?, next}；" +
@@ -69,10 +71,10 @@ func toolDefs() []any {
 					"path": map[string]any{"type": "string", "description": "项目内相对路径：RULE.md、TASKS.md、topics/**.md、journal/YYYY-MM/<标题>.md（服务端会改名为 <姓名>-<标题>-<hhmmss>.md，文件名请写这次做了什么）"},
 					"content": map[string]any{"type": "string",
 						"description": "写入内容（md）。create/replace 是完整正文，append 是要追加的片段；reindex 时忽略"},
-					"mode": map[string]any{"type": "string", "enum": []string{"create", "append", "replace", "reindex"},
-						"description": "写入模式：create 新建 / append 追加 / replace 覆盖（需 expectedHash）/ reindex 补索引（仅 RULE.md）"},
+					"mode": map[string]any{"type": "string", "enum": []string{"create", "append", "replace", "reindex", "delete"},
+						"description": "写入模式：create 新建 / append 追加 / replace 覆盖（需 expectedHash）/ reindex 补索引（仅 RULE.md）/ delete 删除主题（仅 topics/**.md，可选 expectedHash）"},
 					"expectedHash": map[string]any{"type": "string",
-						"description": "replace 必填：memory_read 返回的 hash，用于并发冲突检测"},
+						"description": "replace 必填；delete 可选（推荐）。memory_read 返回的 hash，用于并发冲突与误删保护"},
 					"session": map[string]any{"type": "string",
 						"description": "memory_get_rules 返回的 session；规则变更后旧 session 失效，需重新获取"},
 					"userName": map[string]any{"type": "string",
@@ -91,7 +93,7 @@ func toolDefs() []any {
 				"required":             []string{"path", "mode", "session"},
 				"additionalProperties": false,
 			},
-			"annotations": map[string]any{"readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": false},
+			"annotations": map[string]any{"readOnlyHint": false, "destructiveHint": true, "idempotentHint": false, "openWorldHint": false},
 		},
 		map[string]any{
 			"name":  "memory_import",
@@ -169,9 +171,9 @@ func toolDefs() []any {
 						"description": "add 新建 / update 改全文 / delete 删除 / list 列出全部文档"},
 					"path": map[string]any{"type": "string",
 						"description": "项目内相对路径，必须以 docs/ 开头、.md 结尾，如 docs/支付重构方案.md"},
-					"content":  map[string]any{"type": "string", "description": "文档全文；add 与 update 必填"},
-					"title":    map[string]any{"type": "string", "description": "索引里的文档名，省略取正文标题或文件名"},
-					"scene":    map[string]any{"type": "string", "description": "什么场景必须读，≤120 字；add 必填"},
+					"content": map[string]any{"type": "string", "description": "文档全文；add 与 update 必填"},
+					"title":   map[string]any{"type": "string", "description": "索引里的文档名，省略取正文标题或文件名"},
+					"scene":   map[string]any{"type": "string", "description": "什么场景必须读，≤120 字；add 必填"},
 					"examples": map[string]any{"type": "array", "items": map[string]any{"type": "string"},
 						"description": "2~3 个真实提问；add 必填"},
 					"userName": map[string]any{"type": "string", "description": "自报姓名，可选；优先取 X-Memory-User 头，其次此参数，最后会话标签"},
@@ -198,8 +200,8 @@ func toolDefs() []any {
 				"properties": map[string]any{
 					"action": map[string]any{"type": "string", "enum": []string{"check", "dry_run", "apply"},
 						"description": "check 只看差异 / dry_run 预演不写盘 / apply 真正执行；可传 dry_run=true 等价于 action=dry_run"},
-					"dry_run": map[string]any{"type": "boolean", "description": "可选，等价于 action=dry_run，兼容旧调用习惯"},
-					"session": map[string]any{"type": "string", "description": "memory_get_rules 返回的 session"},
+					"dry_run":  map[string]any{"type": "boolean", "description": "可选，等价于 action=dry_run，兼容旧调用习惯"},
+					"session":  map[string]any{"type": "string", "description": "memory_get_rules 返回的 session"},
 					"userName": map[string]any{"type": "string", "description": "自报姓名，可选；升级不写入任何署名内容，仅为接口一致"},
 				},
 				"required":             []string{"session"},

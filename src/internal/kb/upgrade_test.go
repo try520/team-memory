@@ -158,4 +158,3 @@ func TestUpgradeGuards(t *testing.T) {
 		t.Fatalf("期望 BAD_ACTION，得到 %+v", e)
 	}
 }
-

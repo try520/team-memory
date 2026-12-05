@@ -37,7 +37,7 @@
 | 步骤 | 做什么 | 完成标志 |
 |---|---|---|
 | 1 | 装服务端 | `curl /healthz` 返回 `version` |
-| 2 | 配置 MCP | 客户端工具列表出现 6 个 `memory_*` / `skill_*` 工具 |
+| 2 | 配置 MCP | 客户端工具列表出现 8 个 `memory_*` / `skill_*` 工具 |
 | 3 | 配置客户端 rule | 新会话第一件事就调 `memory_get_rules` |
 | 4 | 装客户端插件 | 侧边栏出现「团队记忆」并能切换项目 |
 
@@ -52,7 +52,7 @@
 ```yaml
 services:
   memory:
-    image: registry.cn-hangzhou.aliyuncs.com/mybase-tools/develop-memory:0.1.9
+    image: registry.cn-hangzhou.aliyuncs.com/mybase-tools/develop-memory:0.2.0
     container_name: team-memory
     restart: unless-stopped
     ports:
@@ -71,7 +71,7 @@ services:
 docker compose up -d
 docker ps                       # STATUS 变成 healthy 即正常
 curl -s http://127.0.0.1:8080/healthz
-# {"ok":true,"pid":1,"projects":0,"sessions":0,"uptime_s":5,"version":"0.1.8"}
+# {"ok":true,"pid":1,"projects":0,"sessions":0,"uptime_s":5,"version":"0.2.0"}
 ```
 
 几点说明：
@@ -120,7 +120,7 @@ curl -s http://127.0.0.1:8080/healthz
 
 注意：`.trae/mcp.json` 和 VS Code 的 `.vscode/mcp.json` 看着像，但不是同一套格式。VS Code 那份对应 schema `vscode://schemas/mcp`，顶层是 `servers` 并写 `type: "http"`；Trae 这份顶层是 `mcpServers`，并且不认 `type`，直接照抄会校验失败。
 
-确认：Trae 的 MCP 设置面板里该服务器显示已连接，工具列表出现 `memory_get_rules` 等 6 个工具。如果看不到工程级配置，检查 Trae 设置里工作区 MCP 开关（本机安装包里对应 `trae.mcp.enableWorkspaceMcp`）是否已开启。
+确认：Trae 的 MCP 设置面板里该服务器显示已连接，工具列表出现 `memory_get_rules` 等 8 个工具。如果看不到工程级配置，检查 Trae 设置里工作区 MCP 开关（本机安装包里对应 `trae.mcp.enableWorkspaceMcp`）是否已开启。
 
 #### Claude Code：项目根 `.mcp.json`
 
@@ -206,20 +206,20 @@ qodercli mcp add -s project -t http team-memory-<project> \
 
 ### 第四步：添加客户端插件
 
-插件是标准 `.vsix`，VS Code 与 Trae 都能装。当前插件 `0.1.8`，可连服务端 `0.1.1+`（当前服务端 `0.1.8`）。
+插件是标准 `.vsix`，VS Code 与 Trae 都能装。当前插件 `0.2.0`，可连服务端 `0.1.1+`（当前服务端 `0.2.0`）。
 
 安装：
 
-1. 扩展面板 → 右上角 `...` → **Install from VSIX...** → 选 `team-memory-0.1.8.vsix`
+1. 扩展面板 → 右上角 `...` → **Install from VSIX...** → 选 `team-memory-0.2.0.vsix`
 2. 装完 `Ctrl+Shift+P` → `Developer: Reload Window`
 
 命令行方式（`code` 在 PATH 里时）：
 
 ```powershell
-code --install-extension .\team-memory-0.1.8.vsix
+code --install-extension .\team-memory-0.2.0.vsix
 ```
 
-vsix 不在仓库里（已被 `.gitignore` 排除）。自己构建见文末「开发与测试」，或向维护者要 `team-memory-0.1.8.vsix`。
+vsix 直接放在 `vscode-extension/` 下并入库（`team-memory-0.2.0.vsix`）；自己构建见文末「开发与测试」。
 
 装好后在 `settings.json` 里填服务地址（**不要带 `/mcp`**）：
 
@@ -249,13 +249,13 @@ vsix 不在仓库里（已被 `.gitignore` 排除）。自己构建见文末「�
 2. 开工时 `TASKS.md` 多了一行，做完那行消失；
 3. 收尾后 `journal/YYYY-MM/` 下新增一个 `<姓名>-<标题>-<hhmmss>.md`。
 
-服务端提供 7 个工具：
+服务端提供 8 个工具：
 
 | 工具 | 用途 |
 |---|---|
 | `memory_get_rules` | 读服务级规则 + 项目索引，返回 `session`、`tasks`（当前占用表）、`warnings`、`upgrade`（是否需升级），写入前必须先调 |
 | `memory_read` | 读指定文件，支持历史版本与分页 |
-| `memory_write` | 新建/追加/整篇覆盖/补索引；写 journal 时自动改名并进索引 |
+| `memory_write` | 新建/追加/整篇覆盖/补索引/删除主题；写 journal 时自动改名并进索引 |
 | `doc_manage` | 增删改列 `docs/` 下的方案/计划文档（团队知识库），新增必填索引行 |
 | `memory_upgrade` | 把老版本项目幂等升级到最新版（对齐功能/规则/目录），`check`→`dry_run`→`apply`，先快照不删数据 |
 | `memory_import` | 批量导入已有知识，先 `dry_run` 预演 |

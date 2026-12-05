@@ -14,7 +14,7 @@
 ```yaml
 services:
   memory:
-    image: registry.cn-hangzhou.aliyuncs.com/mybase-tools/develop-memory:0.1.9
+    image: registry.cn-hangzhou.aliyuncs.com/mybase-tools/develop-memory:0.2.0
     container_name: team-memory
     restart: unless-stopped
     ports:
@@ -32,7 +32,7 @@ services:
 ```bash
 docker compose up -d
 curl -s http://127.0.0.1:8080/healthz
-# {"ok":true,"pid":1,"projects":0,"sessions":0,"uptime_s":5,"version":"0.1.9"}
+# {"ok":true,"pid":1,"projects":0,"sessions":0,"uptime_s":5,"version":"0.2.0"}
 ```
 
 数据落在同目录 `./data`，备份就是打包它。镜像拉不动、目录权限、单实例限制等细节见[服务端运维](#服务端运维)。
@@ -105,13 +105,13 @@ Claude Code / Qoder / CodeBuddy 用 `.mcp.json`（顶层同为 `mcpServers`，�
 
 插件是标准 `.vsix`，VS Code 与 Trae 通用，装好后在侧边栏查看和编辑记忆文件，不必全靠对话。
 
-1. 扩展面板 → 右上角 `...` → **Install from VSIX...** → 选 [team-memory-0.1.9.vsix](../vscode-extension/team-memory-0.1.9.vsix)
+1. 扩展面板 → 右上角 `...` → **Install from VSIX...** → 选 [team-memory-0.2.0.vsix](../vscode-extension/team-memory-0.2.0.vsix)
 2. `Ctrl+Shift+P` → `Developer: Reload Window`
 
 命令行安装：
 
 ```powershell
-code --install-extension .\team-memory-0.1.9.vsix
+code --install-extension .\team-memory-0.2.0.vsix
 ```
 
 然后在 `settings.json` 填服务地址（**不要带 `/mcp`**）：
@@ -149,7 +149,7 @@ Docker 用上面的 compose 即可。容器以 root 进入口脚本，启动时�
 ```bash
 docker build --build-arg GO_IMAGE=registry.example.com/library/golang:1.23-alpine \
              --build-arg RUNTIME_IMAGE=registry.example.com/library/alpine:3.20 \
-             -t team-memory:0.1.9 .
+             -t team-memory:0.2.0 .
 ```
 
 一个数据目录只允许一个实例：启动会在数据目录写 `.pid`，检测到存活进程直接退出。
@@ -217,7 +217,7 @@ Trae（`.trae/mcp.json`）、Claude Code（`.mcp.json`）、Qoder（`.mcp.json`�
 |---|---|
 | `memory_get_rules` | 读服务级规则 + 项目索引（RULE.md 全文），返回 `session`、`user_name`/`user_name_source`（param/header/session）、`tasks`（TASKS.md 当前六列表，用它判断文件占用）、`warnings`、`upgrade`（来自服务端最新版代码，非磁盘旧规则：`needed`/`version`/`items`/`hint`，即使老客户端规则文件过期也能据此发现升级能力）、文件清单、当月/上月 journal 索引、`global_skills` 全局技能清单；可选 `userName` 仅用于临时改名 |
 | `memory_read` | 读文件；`rev` 读 `.history` 旧版；超过 32KB 用 `next_offset` 续读；路径含 `skills/<name>/SKILL.md` 与只读的 `@global/skills/<name>/SKILL.md` |
-| `memory_write` | `create` / `append` / `replace`（必带 `expectedHash`）/ `reindex`（仅 RULE.md）；写技能文件时校验 frontmatter。姓名默认取客户端配置的 `X-Memory-User` 请求头（≤32 字，不能含竖线/换行），可选参数 `userName` 仅用于临时覆盖；优先级：参数 > 请求头 > 会话标签。名字用于 TASKS.md 推进者与 journal 命名；TASKS.md 固定六列，写入时自动升级旧四/五列并在 `warnings` 提示同文件占用（`TASK_CONFLICT`，不阻断） |
+| `memory_write` | `create` / `append` / `replace`（必带 `expectedHash`）/ `reindex`（仅 RULE.md）/ `delete`（仅 `topics/**.md`，物理删除并同步移除索引行，可选 `expectedHash` 防误删）；写技能文件时校验 frontmatter。姓名默认取客户端配置的 `X-Memory-User` 请求头（≤32 字，不能含竖线/换行），可选参数 `userName` 仅用于临时覆盖；优先级：参数 > 请求头 > 会话标签。名字用于 TASKS.md 推进者与 journal 命名；TASKS.md 固定六列，写入时自动升级旧四/五列并在 `warnings` 提示同文件占用（`TASK_CONFLICT`，不阻断） |
 | `doc_manage` | `add` / `update` / `delete` / `list` 管理 `docs/` 下的方案、计划与团队知识库文档；`add` 必填 `scene` 与 `examples`（服务端登记到 RULE.md 的「方案与计划索引」），`update` 带 `scene` 同步索引行，`delete` 同时移除索引行并留 `.history` 快照；需 `session`，全文用 `memory_read` 读 |
 | `memory_upgrade` | 老版本项目对齐到最新版：`action=check` 看差异 → `dry_run` 预演（不写盘）→ `apply` 执行（幂等、先快照、不删数据）。补齐 `docs/` 目录、RULE.md「方案与计划索引」小节与使用规则条款、TASKS.md 六列表头、未登记文档回填索引、刷新服务级规则；需 `session`。触发词：用户说「升级团队记忆 / 对齐规则 / 对齐目录」，或 `get_rules` 的 `upgrade.needed=true`。提示来自服务端最新版，老客户端磁盘规则过期也可直接调用 |
 | `memory_import` | 批量导入已有知识：模型先用自己的文件工具读源文档，再分批调它落盘，需 `session`，先 `dry_run` 预演 |
@@ -263,7 +263,7 @@ frontmatter 必须有 `name` 与 `description`。项目技能在 `projects/<slug
 ## 旧版本对齐（升级）
 
 按旧版本初始化的项目目录缺少 `docs/`、方案索引与若干规则条款。升级不需要重装或手工迁移数据：
-把原有 `./data` 挂给新镜像（0.1.9）启动，由 `memory_upgrade` 幂等对齐。
+把原有 `./data` 挂给新镜像（0.2.0）启动，由 `memory_upgrade` 幂等对齐。
 
 **老客户端如何知道要升级**：升级提示来自服务端代码常量，每次 `get_rules` 都会返回
 `upgrade: {needed, version, items[], hint }`，与磁盘上的旧 `RULE.md` / 旧客户端提示词无关。
@@ -324,7 +324,7 @@ memory_upgrade(action=apply)    → 真正执行（先快照、幂等、可重�
 
 `get_rules` 的 `warnings` 是索引体检：`missing_in_index`（有文件没登记）、`missing_file`（有行没文件）、
 `index_too_large`（>25 行）、`row_too_long`。批量补行用 `memory_write({path:"RULE.md", mode:"reindex"})`，
-**只补不删**；删除只能人工改表。
+**reindex 只补不删**；要删主题用 `memory_write(mode=delete)`，服务端会同步移除索引行。
 
 ## 验证
 

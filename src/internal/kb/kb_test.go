@@ -146,6 +146,74 @@ func TestFullChain(t *testing.T) {
 	}
 }
 
+func TestDeleteTopic(t *testing.T) {
+	svc := newSvc(t)
+	rules := mustRules(t, svc, "demo")
+
+	body := "# 缓存方案\n> 本地缓存与失效。\n\n## 结论\n- 用 LRU。\n"
+	if _, e := svc.Write("demo", WriteReq{
+		Path: "topics/缓存方案.md", Mode: "create", Session: rules.Session, Content: body,
+		Index: &IndexRow{Scene: "涉及本地缓存的改动前必读", Examples: []string{"缓存怎么失效？", "为什么用 LRU？"}},
+	}); e != nil {
+		t.Fatalf("create: %v", e)
+	}
+
+	// 1. 非 topics 路径不能 delete
+	_, e := svc.Write("demo", WriteReq{Path: "TASKS.md", Mode: "delete", Session: rules.Session})
+	if e == nil || e.Code != "BAD_REQUEST" || e.Status != 400 {
+		t.Fatalf("期望 BAD_REQUEST 400，得到 %+v", e)
+	}
+
+	// 2. 不存在的主题 → 404
+	_, e = svc.Write("demo", WriteReq{Path: "topics/不存在.md", Mode: "delete", Session: rules.Session})
+	if e == nil || e.Code != "NOT_FOUND" || e.Status != 404 {
+		t.Fatalf("期望 NOT_FOUND 404，得到 %+v", e)
+	}
+
+	// 3. expectedHash 不符 → 409，且文件仍在
+	_, e = svc.Write("demo", WriteReq{Path: "topics/缓存方案.md", Mode: "delete", Session: rules.Session, ExpectedHash: "deadbeef"})
+	if e == nil || e.Code != "HASH_MISMATCH" || e.Status != 409 {
+		t.Fatalf("期望 HASH_MISMATCH 409，得到 %+v", e)
+	}
+	if _, _, err := svc.st.ReadFile("demo", "topics/缓存方案.md"); err != nil {
+		t.Fatal("hash 不符时不应删除文件")
+	}
+
+	// 4. 正常删除：文件消失、索引行移除、快照可读
+	cur, _, _ := svc.st.ReadFile("demo", "topics/缓存方案.md")
+	w, e := svc.Write("demo", WriteReq{
+		Path: "topics/缓存方案.md", Mode: "delete", Session: rules.Session, ExpectedHash: sha256Hex(cur),
+	})
+	if e != nil {
+		t.Fatalf("delete: %v", e)
+	}
+	if !w.IndexRowRemoved {
+		t.Fatal("应同步移除索引行")
+	}
+	if _, _, err := svc.st.ReadFile("demo", "topics/缓存方案.md"); !os.IsNotExist(err) {
+		t.Fatalf("文件应已删除，得到 err=%v", err)
+	}
+	ruleMD, _, _ := svc.st.ReadFile("demo", "RULE.md")
+	if _, ok := ParseIndex(string(ruleMD)).Find("topics/缓存方案.md"); ok {
+		t.Fatalf("索引行应已移除:\n%s", ruleMD)
+	}
+	snaps, err := svc.st.Snapshots("demo", "topics/缓存方案.md")
+	if err != nil || len(snaps) == 0 {
+		t.Fatalf("删除前应有快照: %v %v", snaps, err)
+	}
+	snap, err := svc.st.ReadSnapshot("demo", "topics/缓存方案.md", snaps[0])
+	if err != nil || !strings.Contains(string(snap), "LRU") {
+		t.Fatalf("快照内容不对: %v %v", snap, err)
+	}
+
+	// 5. 服务端自己删索引行不应让 session 失效
+	if _, e := svc.Write("demo", WriteReq{
+		Path: "journal/2026-12/收尾.md", Mode: "create", Session: rules.Session, Content: "# 收尾\n删了缓存主题。\n",
+	}); e != nil {
+		t.Fatalf("删除后原 session 应仍可用: %v", e)
+	}
+}
+
 func TestReindexOnlyAdds(t *testing.T) {
 	svc := newSvc(t)
 	rules := mustRules(t, svc, "demo")

@@ -145,7 +145,8 @@ func projectRuleTemplate(slug string) string {
 5. 新旧结论冲突：新结论写在前，旧结论保留并标「（已废弃 YYYY-MM-DD，原因：…）」。
 6. 会话收尾写 journal（路径写 journal/YYYY-MM/ 下带标题的 .md，服务端自动改名为 <姓名>-<标题>-<hhmmss>.md，≤300 字）；
    无事可记写「本次无需记录：原因」。
-7. 索引里的行与 topics/ 对不上时：缺行用 mode=reindex 补（只补不删），有行无文件先确认再人工删行。
+7. 索引里的行与 topics/ 对不上时：缺行用 mode=reindex 补（只补不删）；主题确实废弃了就 memory_write(mode=delete) 物理删除，
+   服务端会先留 .history 快照、再删文件并同步移除索引行。
 8. 技能是可复用操作手册，放 skills/<name>/SKILL.md；「生成/修改/完善 xx 技能」按服务级规则第 7 条处理，
    「把 xx 技能提升为全局技能」用 skill_promote 提审；全局技能清单见 get_rules 的 global_skills。
 9. TASKS.md 六列：任务 | 状态 | 下一步 | 涉及文件 | 推进者（自报） | 更新时间。要改文件就先写计划（含涉及文件），
