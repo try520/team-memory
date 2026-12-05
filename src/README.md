@@ -3,7 +3,135 @@
 一个进程、一个端口，每个项目一个 MCP 端点，多个大模型共享同一份 md 开发记忆。
 无账号、无令牌、无数据库；写入必须来自「已读规则」的会话。
 
-## 启动
+## 快速开始
+
+三步接入：服务端 → MCP → 插件。前两步完成模型即可读写记忆，第三步是给人用的可视化面板。
+
+### 第一步：安装服务端
+
+前置：Docker 与 Docker Compose v2。新建 `docker-compose.yml`（可直接复制仓库里的 [docker-compose.yml](docker-compose.yml)）：
+
+```yaml
+services:
+  memory:
+    image: registry.cn-hangzhou.aliyuncs.com/mybase-tools/develop-memory:0.1.9
+    container_name: team-memory
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    environment:
+      DATA_DIR: /data
+      PORT: "8080"
+      TZ: Asia/Shanghai
+    volumes:
+      - ./data:/data
+```
+
+启动并确认：
+
+```bash
+docker compose up -d
+curl -s http://127.0.0.1:8080/healthz
+# {"ok":true,"pid":1,"projects":0,"sessions":0,"uptime_s":5,"version":"0.1.9"}
+```
+
+数据落在同目录 `./data`，备份就是打包它。镜像拉不动、目录权限、单实例限制等细节见[服务端运维](#服务端运维)。
+
+### 第二步：为客户端添加 MCP 服务
+
+每个项目一个地址：`http://<your-server>:8080/mcp/<project>`，最后一段是项目 slug（小写字母、数字、中划线）。
+在**项目根目录**建配置文件，强烈建议加 `X-Memory-User` 头自报姓名（用于 TASKS 推进者与 journal 文件名）。
+
+Trae 用 `.trae/mcp.json`：
+
+```json
+{
+  "mcpServers": {
+    "team-memory-<project>": {
+      "url": "http://<your-server>:8080/mcp/<project>",
+      "headers": { "X-Memory-User": "张三" }
+    }
+  }
+}
+```
+
+Claude Code / Qoder / CodeBuddy 用 `.mcp.json`（顶层同为 `mcpServers`，但远程条目要写 `type: "http"`）：
+
+```json
+{
+  "mcpServers": {
+    "team-memory-<project>": {
+      "type": "http",
+      "url": "http://<your-server>:8080/mcp/<project>",
+      "headers": { "X-Memory-User": "张三" }
+    }
+  }
+}
+```
+
+两套配置的差异与排错见[接入](#接入)。装好后问一句 **「先读索引，然后告诉我这个项目现在有哪些未完成任务」**，
+工具列表出现 `memory_get_rules` / `memory_write` 等工具且能回答，即打通。
+
+### 第三步：配置客户端 rule
+
+服务端不调用大模型，`initialize.instructions` 也不保证被客户端注入。要让模型真的「开场读、结束写」，需要在客户端**每次必注入**的项目说明里写规则。
+
+放哪里：
+
+| 客户端 | 文件 |
+|---|---|
+| Trae | 项目根 `.trae/rules/project_rules.md`（全局规则 `user_rules.md`） |
+| Claude Code | 项目根 `CLAUDE.md` |
+| Qwen Code | `QWEN.md` |
+| 其他支持 AGENTS.md 的客户端 | `AGENTS.md` |
+
+内容（三行版，直接粘贴）：
+
+```md
+## 团队记忆（memory MCP）
+- 每次任务开始先调用 `memory_get_rules`，按索引「适用场景」选与本次业务最相关的主题 `memory_read`，覆盖要碰的代码和数据即停，不够再继续。
+- 命中服务级规则第 4 条任一条件（定方案/踩坑/接口或表结构变更/关键结论/任务状态/纠正旧结论）立即 `memory_write`。
+- 收尾必须写 journal；无事写「本次无需记录：原因」。
+```
+
+这是客户端配置，不是服务端能力。服务端只负责门控（未读规则不能写）、索引维护与提醒字段。
+完整版（TASKS 占用登记、任务结束强制检查清单、固定收尾格式、错误处理、验收方法）：
+[client-rule-prompt.md](../docs/design/client-rule-prompt.md)。原理与实测结论见[让模型真的会写：为什么需要第三步](#让模型真的会写为什么需要第三步)。
+
+关于 TASKS.md：它是开工前的计划 + 文件占用表，固定六列 `任务 | 状态 | 下一步 | 涉及文件 | 推进者（自报） | 更新时间`。
+要改 1 个及以上文件时先登记一行再动代码；`get_rules` 返回的 `tasks` 就是当前占用表，目标文件出现在别人行里就先沟通或避开；做完删掉自己那行。
+
+### 第四步：安装 VS Code / Trae 插件
+
+插件是标准 `.vsix`，VS Code 与 Trae 通用，装好后在侧边栏查看和编辑记忆文件，不必全靠对话。
+
+1. 扩展面板 → 右上角 `...` → **Install from VSIX...** → 选 [team-memory-0.1.9.vsix](../vscode-extension/team-memory-0.1.9.vsix)
+2. `Ctrl+Shift+P` → `Developer: Reload Window`
+
+命令行安装：
+
+```powershell
+code --install-extension .\team-memory-0.1.9.vsix
+```
+
+然后在 `settings.json` 填服务地址（**不要带 `/mcp`**）：
+
+```json
+{
+  "teamMemory.serverUrl": "http://<your-server>:8080",
+  "teamMemory.autoConnect": true,
+  "teamMemory.requestTimeoutMs": 15000
+}
+```
+
+项目在侧边栏「切换项目」里选，按工作区记住。树里可浏览主题、方案与计划（`docs/`）、journal、技能，
+直接新建或编辑。插件细节见 [vscode-extension/README.md](../vscode-extension/README.md)。
+
+---
+
+## 服务端运维
+
+### 启动
 
 单二进制：
 
@@ -11,19 +139,12 @@
 DATA_DIR=/srv/team-memory PORT=8080 ./team-memory
 ```
 
-Docker（数据默认挂在当前目录的 `./data`）：
-
-```bash
-docker compose up -d
-curl -s http://127.0.0.1:8080/healthz   # {"ok":true,"projects":0,...}
-```
-
-容器以 root 进入口脚本，启动时先把 `DATA_DIR`（默认 `/data`）整个目录 `chown` 给容器内的 `memory`
+Docker 用上面的 compose 即可。容器以 root 进入口脚本，启动时先把 `DATA_DIR`（默认 `/data`）整个目录 `chown` 给容器内的 `memory`
 （uid 10001），再用 `su-exec` 降权运行服务。所以宿主机目录无论是 compose 自动新建的 `root:root`
 还是已有数据目录，都不需要手工 `chown`。若挂载点是 NFS 且开了 root_squash（chown 无效），入口脚本
 会打印 warn 并继续启动，需要你在挂载侧放行 uid 10001 的写权限。
 
-镜像拉不动时：先看 `docker info` 里的 `Registry Mirrors`，或在构建时用 build-arg 指定可用的基础镜像：
+镜像拉不动时：先看 `docker info` 里的 `Registry Mirrors`，或自行构建时用 build-arg 指定可用的基础镜像：
 
 ```bash
 docker build --build-arg GO_IMAGE=registry.example.com/library/golang:1.23-alpine \
@@ -76,25 +197,19 @@ go run ./cmd/import -url http://127.0.0.1:8080 -project my-project \
 Trae（`.trae/mcp.json`）、Claude Code（`.mcp.json`）、Qoder（`.mcp.json`）、CodeBuddy（`.mcp.json`）四份可直接复制的项目级配置，见根 README 的 [MCP 接入](../README.md#mcp-接入)。
 
 只支持 stdio 的客户端：`npx -y mcp-remote http://<your-server>:8080/mcp/my-project` 做代理。
-首次访问自动创建项目目录、`RULE.md`（含空索引表与使用规则）、`TASKS.md`，零注册。
+首次访问自动创建项目目录、`RULE.md`（含空索引表与使用规则）、`TASKS.md` 和 `docs/`，零注册。
 建议首问：**「先读索引，然后告诉我这个项目现在有哪些未完成任务」**——同时验证索引与工具连通。
 
-### 让模型真的会写：客户端侧还要加三行
+### 让模型真的会写：为什么需要第三步
 
 实测结论（qwen CLI + deepseek-v4.1-flash / deepseek-v4-pro / glm-5.3-flash，见[方案文档](../docs/design/team-memory-service-plan.md) §5.4）：
 服务端 `initialize.instructions` 有的客户端根本不注入上下文；模型也不会因为工具描述就主动
-`get_rules`、更不会在任务结束后主动写回。可靠做法是在客户端**每次必注入**的项目说明里写三行
-（Claude Code 的 `CLAUDE.md`、Qwen Code 的 `QWEN.md`、通用 `AGENTS.md`）：
+`get_rules`、更不会在任务结束后主动写回。所以第三步那三行必须放进客户端每次必注入的项目说明里，
+光靠服务端配置不够。
 
-```md
-## 团队记忆（memory MCP）
-- 每次任务开始先调用 `memory_get_rules`，按索引「适用场景」选与本次业务最相关的主题 `memory_read`，覆盖要碰的代码和数据即停，不够再继续。
-- 命中服务级规则第 4 条任一条件（定方案/踩坑/接口或表结构变更/关键结论/任务状态/纠正旧结论）立即 `memory_write`。
-- 收尾必须写 journal；无事写「本次无需记录：原因」。
-```
-
-这是客户端配置，不是服务端能力。服务端只负责：门控（未读规则不能写）、索引维护、提醒字段。
-完整版（含任务结束强制检查清单、固定收尾格式、错误处理、验收方法）：[client-rule-prompt.md](../docs/design/client-rule-prompt.md)。
+提示词防不住模型忘记收尾时，可以用 Hook：Trae 的 `.trae/hooks.json` 与 Claude Code 的
+`.claude/settings.json` 都支持 `Stop` 事件，在模型准备结束时检查本次会话有没有写 journal，没有就
+`{"decision":"block"}` 打回。配置见各自官方文档。
 
 ## 八个工具
 
@@ -120,6 +235,17 @@ TASKS.md 是开工前的计划 + 文件占用表，六列：`任务 | 状态 | �
 
 `memory_import` 是给模型用的批量入口：一次可提交多篇原文 + 索引行（`merge` 默认跳过已存在，可反复执行），
 适合「这个项目已经有一堆 md 规则，先灌进去」的场景；日常零散结论仍用 `memory_write`。
+
+### 方案与计划（`docs/`）
+
+`docs/` 是团队知识库目录，与 `topics/` 分开：`topics/` 放长期结论，`docs/` 放成篇的方案、计划、评审记录，
+两者都进入 RULE.md 的索引供检索。日常用 `doc_manage` 管理，阅读直接用 `memory_read`：
+
+- 「把这个方案存进团队记忆」→ `doc_manage(action=add, path="docs/xxx.md", content=..., scene=..., examples=[...])`
+- 「改一下 docs/xxx.md 的结论」→ 先 `memory_read` 拿 `hash`，再 `memory_write(replace)`；索引行变了用 `doc_manage(action=update)` 同步
+- 「删掉这个计划」→ `doc_manage(action=delete)`，服务端同时移除索引行并留快照
+
+在 VS Code 插件的「方案与计划」分组里可直接查看和新建。
 
 ### 技能（Skill）
 
